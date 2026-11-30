@@ -583,7 +583,7 @@ Large source files must not grow indefinitely into multi-purpose monoliths. The 
   ```
   Ensure `.temporary/` is present in `.gitignore`.
 - **Promotion vs. Disposal:** Artifacts that prove reusable regression or operational value must be promoted to permanent locations (`test/`, `tools/`), cleaned, and documented. Purely disposable artifacts must be removed before declaring completion.
-- **Exceptions:** Isolated Git worktrees (`.worktrees/`) and development methodology workspace state (`.superpowers/`) are governed by §19.1 and are not subject to this rule.
+- **Exceptions:** Isolated Git worktrees (`.worktrees/`) and development methodology workspace state (`.superpowers/`) are permitted at the project root solely for the purposes defined in §19.1. These directories are gitignored and are not subject to the `.temporary/` placement rule. They remain subject to all other data integrity, source protection, and safe cleanup obligations of this document.
 
 ### 15.7 Deferred Technical Debt Governance (`TODO.md`)
 - Incomplete work, workarounds, or stubs must never be silently buried in source code.
@@ -785,19 +785,33 @@ Temporary files generated during a work session (JSON dumps, intermediate output
 - **`tools/`** — only if the script is reusable and correctly documented
 - **Nowhere else**
 
+The gitignored workspace directories permitted by §19.1 (`.worktrees/`, `.superpowers/`) may only be used for their defined purposes: isolated Git worktrees and development methodology workflow state, respectively. They must not be used as general-purpose scratch directories, and their contents must not be treated as a substitute for `logs/` or `.temporary/`.
+
 Scratch files that served a one-off debugging purpose must be deleted or moved to `logs/` **before the session's git commit**. Leaving debugging artifacts in `src/`, `test/`, or the project root is a policy violation.
 
 ### 19.4 Pre-Commit Cleanliness Gate
 Before every `git commit`, an AI agent MUST run and verify both checks pass:
 ```powershell
-# 1. Confirm only expected entries exist in the project root
-Get-ChildItem -Path "." | Where-Object { !$_.PSIsContainer } | Select-Object Name
+# 1. Confirm only expected files (not directories) exist directly in the project root.
+# Directories are governed by §19.1; unexpected files in the root are a policy violation.
+Get-ChildItem -Path "." -MaxDepth 1 | Where-Object { !$_.PSIsContainer } | Select-Object Name
 
 # 2. Confirm no stray log/temp files exist outside logs/ and .pio/
+# Exclude gitignored workspace dirs (.worktrees/, .superpowers/) -- they may contain
+# legitimate worktree checkouts or methodology state; never auto-clean their contents.
 Get-ChildItem -Path "." -Recurse -Include "*.log","*.tmp","*.bak" |
-    Where-Object { $_.FullName -notmatch "\\logs\\" -and $_.FullName -notmatch "\\.pio\\" }
+    Where-Object {
+        $_.FullName -notmatch "\\logs\\" -and
+        $_.FullName -notmatch "\\.pio\\" -and
+        $_.FullName -notmatch "\\.worktrees\\" -and
+        $_.FullName -notmatch "\\.superpowers\\"
+    }
 ```
-If either check reveals unexpected files, the agent must clean them up before committing. A commit that introduces root-level clutter is a failed commit.
+Cross-check root-level directories against the canonical list in §19.1. Any directory not listed there
+requires explicit user approval before creation. Finding a §19.1-listed directory (including
+`.worktrees/` or `.superpowers/`) is not a hygiene violation. If either check reveals unexpected
+**files** in the root, the agent must clean them up before committing. A commit that introduces
+root-level clutter is a failed commit.
 
 ### 19.5 `tools/` Directory Hygiene
 Scripts placed in `tools/` must meet the following bar before being committed:
