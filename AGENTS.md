@@ -792,7 +792,7 @@ Scratch files that served a one-off debugging purpose must be deleted or moved t
 ### 19.4 Pre-Commit Cleanliness Gate
 Before every `git commit`, an AI agent MUST run and verify both checks pass.
 Cross-check results against the canonical list in §19.1. Directories listed
-in §19.1 (including `.worktrees/`, `.superpowers/`, `.temporary/`, `.pio/`,
+in §19.1 (including `.worktrees/`, `.superpowers/`, `.pio/`,
 `.git/`) are expected entries -- finding them is **not** a hygiene violation.
 
 ```powershell
@@ -808,7 +808,7 @@ Get-ChildItem -LiteralPath "." -Force |
 #    traversed. Repo root is resolved to an absolute path to ensure exclusions
 #    match only direct children of this repository, not same-named subdirs elsewhere.
 $repoRoot       = (Resolve-Path ".").Path
-$excludedTop    = @(".git", ".pio", "logs", ".worktrees", ".superpowers")
+$excludedTop    = @(".git", ".pio", "logs", ".worktrees", ".superpowers", ".temporary")
 $strayExtensions = @(".log", ".tmp", ".bak")
 
 # Check root-level files directly
