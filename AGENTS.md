@@ -583,6 +583,7 @@ Large source files must not grow indefinitely into multi-purpose monoliths. The 
   ```
   Ensure `.temporary/` is present in `.gitignore`.
 - **Promotion vs. Disposal:** Artifacts that prove reusable regression or operational value must be promoted to permanent locations (`test/`, `tools/`), cleaned, and documented. Purely disposable artifacts must be removed before declaring completion.
+- **Exceptions:** Isolated Git worktrees (`.worktrees/`) and development methodology workspace state (`.superpowers/`) are governed by §19.1 and are not subject to this rule.
 
 ### 15.7 Deferred Technical Debt Governance (`TODO.md`)
 - Incomplete work, workarounds, or stubs must never be silently buried in source code.
@@ -612,7 +613,7 @@ All completion claims must be traceable to directly observed evidence.
   10. User work strictly preserved; `CODEBASE.md` and `AGENTS.md` fully synchronized.
   11. Final engineering report delivered with observed evidence, measured metrics, and any remaining blockers.
 
-**Independent Review Scope:** Internal task-scoped reviews do not replace the required independent PR review. A unified final review is permitted only when all applicable independence, scope, evidence, provenance, and acceptance requirements are satisfied.
+**Independent Review Scope:** Internal task-scoped reviews do not replace the required independent PR review (see §15.1). A unified final review — a single independent audit covering the full branch — is permitted only when all applicable independence, scope, evidence, provenance, and acceptance requirements are satisfied (see §15.3, §15.8, and DoD items 1–11 above).
 
 ---
 
@@ -745,7 +746,9 @@ Only the following entries are permitted at the project root. Any file or direct
 /
 ├── .github/            # CI/CD workflow definitions
 ├── .pio/               # PlatformIO build cache (gitignored)
+├── .superpowers/       # Git-ignored, temporary development plans and workflow state
 ├── .vscode/            # Editor settings (partially tracked)
+├── .worktrees/         # Git-ignored, isolated Git worktrees
 ├── dist/               # Release OTA artifacts (tracked)
 ├── include/            # Shared public headers (config.h)
 ├── lib/                # PlatformIO private libraries
