@@ -747,6 +747,7 @@ Only the following entries are permitted at the project root. Any file or direct
 ├── .github/            # CI/CD workflow definitions
 ├── .pio/               # PlatformIO build cache (gitignored)
 ├── .superpowers/       # Git-ignored, temporary development plans and workflow state
+├── .temporary/         # Git-ignored, temporary artifacts directory (see §15.6)
 ├── .vscode/            # Editor settings (partially tracked)
 ├── .worktrees/         # Git-ignored, isolated Git worktrees
 ├── dist/               # Release OTA artifacts (tracked)
@@ -771,6 +772,8 @@ Only the following entries are permitted at the project root. Any file or direct
 └── TODO.md             # ← tracked
 ```
 
+> **Note on `.git`:** In a normal `git checkout`, `.git` is a directory. In a linked worktree created with `git worktree add`, `.git` is a file pointing to the main worktree’s `.git` directory. Both forms are legitimate Git metadata — finding either at the project root is **never** a hygiene violation.
+
 **Non-negotiable rule:** No `.log`, `.tmp`, `.bak`, `.txt`, `.json`, `.py`, or any other ad-hoc file may be created directly in the project root. If a script needs to write output, it must target `logs/` or `tools/`.
 
 ### 19.2 Log File Policy
@@ -789,11 +792,15 @@ The gitignored workspace directories permitted by §19.1 (`.worktrees/`, `.super
 
 Scratch files that served a one-off debugging purpose must be deleted or moved to `logs/` **before the session's git commit**. Leaving debugging artifacts in `src/`, `test/`, or the project root is a policy violation.
 
+`.temporary/` is also listed in §19.1 as a Git-ignored temporary artifacts directory. Its contents are governed exclusively by §15.6 and must not be repurposed for persistent project artifacts or general workspace state.
+
 ### 19.4 Pre-Commit Cleanliness Gate
 Before every `git commit`, an AI agent MUST run and verify both checks pass.
-Cross-check results against the canonical list in §19.1. Directories listed
-in §19.1 (including `.worktrees/`, `.superpowers/`, `.pio/`,
-`.git/`) are expected entries -- finding them is **not** a hygiene violation.
+Cross-check results against the canonical list in §19.1. Entries listed
+in §19.1 (including `.worktrees/`, `.superpowers/`, `.temporary/`, `.pio/`,
+`.git/`) are expected -- finding them is **not** a hygiene violation.
+`.git` appears as a directory in a normal checkout and as a file in a linked
+worktree; both forms are legitimate and must never be reported as violations.
 
 ```powershell
 # 1. List all root-level entries (files and directories, including hidden).
@@ -819,8 +826,13 @@ Get-ChildItem -LiteralPath $repoRoot -Force |
 Get-ChildItem -LiteralPath $repoRoot -Force |
     Where-Object { $_.PSIsContainer -and $_.Name -notin $excludedTop -and (-not $_.LinkType) } |
     ForEach-Object {
-        Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue |
-            Where-Object { -not $_.PSIsContainer -and $_.Extension -in $strayExtensions }
+        $dir = $_
+        try {
+            Get-ChildItem -LiteralPath $dir.FullName -Recurse -Force -ErrorAction Stop |
+                Where-Object { -not $_.PSIsContainer -and $_.Extension -in $strayExtensions }
+        } catch {
+            Write-Error "Traversal of '$($dir.Name)' failed: $_ -- check BLOCKED; report to user and await instruction before proceeding."
+        }
     }
 ```
 If check 1 reveals an entry not in §19.1, or check 2 reveals stray files,
