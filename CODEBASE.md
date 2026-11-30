@@ -149,12 +149,32 @@ Every path listed below is relative to the project root and reflects the verifie
 
 ```text
 .
+├── .github/                        # GitHub Actions CI/CD workflows, community standards & issue forms
+│   ├── CODEOWNERS                  # Primary maintainer ownership mapping
+│   ├── CODE_OF_CONDUCT.md          # Contributor Covenant Code of Conduct v2.1
+│   ├── CONTRIBUTING.md             # Developer contribution guidelines and PR lifecycle
+│   ├── SECURITY.md                 # Security policy & Private Vulnerability Reporting instructions
+│   ├── dependabot.yml              # Dependabot configuration (github-actions & pip schedules)
+│   ├── release.yml                 # Automated release notes changelog categories
+│   ├── requirements.txt            # Pinned build-time Python dependencies (platformio==6.1.16)
+│   ├── ISSUE_TEMPLATE/             # Structured GitHub Issue forms
+│   │   ├── bug_report.yml          # Bug report form with component classification
+│   │   ├── config.yml              # Security redirection & discussions contact links
+│   │   └── feature_request.yml     # Feature enhancement request form
+│   ├── PULL_REQUEST_TEMPLATE.md    # Standard PR checklist & hardware verification notes
+│   └── workflows/                  # GitHub Actions workflow definitions
+│       ├── ci.yml                  # PR & push CI pipeline (host validators, PlatformIO build, dependency review)
+│       ├── ci_final_run_observer.yml # READ-ONLY workflow_run observer; no status publishing (P20-S5a3 B1)
+│       └── release_ota.yml         # Tagged release pipeline (build, package, attest provenance, publish)
 ├── .gitignore                      # Git ignore rules for build artifacts and IDE cache
 ├── AGENTS.md                       # AI coding agent development guidelines and living documentation rules
 ├── CODEBASE.md                     # Living technical documentation of architecture and system specification
 ├── CMakeLists.txt                  # Root CMake project configuration for ESP-IDF
-├── README.md                       # Primary project documentation, hardware specs, and quickstart guide
+├── dependencies.lock               # Espressif IDF component manager lockfile
+├── eim_config.toml                 # ESP-IDF Image Manager partition configuration
+├── partitions.csv                  # Dual OTA partition table (ota_0 / ota_1 1792 KB slots)
 ├── platformio.ini                  # PlatformIO configuration (esp32-c6-devkitc-1, espidf framework)
+├── README.md                       # Primary project documentation, hardware specs, and quickstart guide
 ├── sdkconfig.defaults              # Default ESP-IDF configuration (USB-JTAG console, 8MB flash @ 80MHz DIO)
 ├── sdkconfig.esp32-c6-devkitc-1    # Generated target-specific SDK configuration cache
 ├── include/                        # Public configuration headers
@@ -324,6 +344,9 @@ Every path listed below is relative to the project root and reflects the verifie
 └── tools/                               # External tools, metadata schemas, and validators
     ├── z906_commands_metadata.json      # Centralized JSON command metadata (Single Source of Truth)
     ├── validate_command_parity.js       # Cross-layer parity verification (metadata ↔ firmware ↔ converter)
+    ├── validate_ci_acceptance_gate.js    # CI prerequisites and post-run cancellation-safe verifier
+    ├── ci_final_run_observer.js           # Read-only post-run event/API observer, no status publishing
+    ├── test_ci_final_run_observer.js      # Fail-closed negative tests for exact-run/retry/PR identity
     ├── conductor_converter.mjs          # Phase 8 ESM Zigbee2MQTT External Converter (CANONICAL — ACTIVE)
     ├── test_converter.js                # Canonical suite for conductor_converter.mjs
     ├── build_ota_image.py               # ZCL OTA container packer (header + UPGRADE_IMAGE sub-element)
@@ -535,6 +558,121 @@ The project includes 12 embedded C unit test suites verified directly on physica
 
 ---
 
+### 9.3 CI Acceptance Gate and Final-Run Verification (P20-S5a1)
+
+The PR #21 CI workflow introduces a stable **Conductor Acceptance Gate**
+that checks the `needs` results of `host-validators`, `build-firmware`,
+and `dependency-review`. For every PR, all three must equal `success`.
+For `push` and branch `workflow_dispatch` only the PR-specific dependency
+review may be `skipped`, explicitly marked **N/A**, not PASS.
+The upstream host and firmware jobs must still succeed.
+
+The gate retains `if: always()` so failures and skipped prerequisites
+are evaluated instead of implicitly skipping the gate. GitHub Actions
+can continue an `always()` job during **workflow cancellation**.
+Consequently, **green Conductor Acceptance Gate ≠ overall CI acceptance**.
+Substituting `!cancelled()` without testing can produce a skipped job
+that is treated as successful by required status-check policy.
+
+Final acceptance is deliberately a **separate read-only check after the
+entire run is completed**. `tools/validate_ci_acceptance_gate.js --verify-run`
+takes complete GitHub REST JSON for that workflow run and for its
+matching attempt-specific jobs. The caller must supply exact PR HEAD,
+PR base, PR number, run ID and attempt. The verifier requires:
+
+- `run.status == completed` and `run.conclusion == success`;
+- exact `CI` workflow and `pull_request`/allowed non-PR event;
+- matching run ID, attempt, full head SHA and **PR number, head and base**
+  within the same PR association record (non-PR: PR number N/A);
+- all four uniquely named jobs with **unique positive integer job IDs**,
+  matching run IDs, attempts, SHA,
+  `completed` status and `success` conclusion (except explicit
+  non-PR Dependency Review N/A);
+- full job page without missing/extra jobs or pagination ambiguity.
+
+Read-only verification procedure after CI is finished:
+
+1. Read `GET /repos/DenizOner/Conductor/actions/runs/<id>`.
+2. Read `GET /repos/DenizOner/Conductor/actions/runs/<id>/attempts/<attempt>/jobs?per_page=100`.
+3. Supply the JSON responses as `CI_GATE_RUN_JSON` and
+   `CI_GATE_JOBS_JSON`. Supply `CI_GATE_EXPECTED_HEAD_SHA`,
+   `CI_GATE_EXPECTED_BASE_SHA`, `CI_GATE_EXPECTED_PR_NUMBER`,
+   `CI_GATE_EXPECTED_RUN_ID` and `CI_GATE_EXPECTED_RUN_ATTEMPT` from
+   the PR's independently
+   verified exact identity, then execute
+   `node tools/validate_ci_acceptance_gate.js --verify-run`.
+   For non-PR events leave `CI_GATE_EXPECTED_PR_NUMBER` unset; the
+   Dependency Review job must be `skipped` and is reported N/A.
+4. Separately verify the PR test-merge source tree and applicable
+   CodeQL/smoke results. Preserve the exact-HEAD CI evidence.
+
+Post-completion verification **cannot run inside the same workflow**
+because its final conclusion is not yet known. The negative tests
+model cancelled runs with green prerequisite jobs, stale SHA, wrong
+attempt, missing/duplicate jobs, and invalid outcome states; they
+do **not** prove live GitHub cancellation behavior. The new gate
+is not yet a required main-branch status check. No PR merge, Release,
+tag, or physical device action is authorized by this contract.
+
+### 9.4 P20-S5a3 B1: Read-Only CI Final-Run Observer
+
+Issue #22 introduces `.github/workflows/ci_final_run_observer.yml`,
+`tools/ci_final_run_observer.js`, and its host regression tests. This is
+an **observation-only** implementation. It cannot publish a commit status,
+make a final-run decision a GitHub required check, or block a PR merge.
+
+The `workflow_run` trigger observes `CI` activity (`requested`,
+`in_progress`, `completed`) from a trusted default-branch checkout.
+The observer requests only `contents: read`, `actions: read`, and
+`pull-requests: read`; it never checks out untrusted PR code, downloads
+untrusted artifacts, reads caches, executes firmware, or writes via API.
+The workflow does not become active until its definition exists on
+the repository's default branch. A green observer job is **not** proof
+of the PR's final acceptance and must never be configured as required.
+
+For same-repository pull-request runs only, the observer:
+- Re-reads the authoritative CI run (rather than trusting the webhook);
+- Compares run ID, attempt, exact HEAD, workflow, repository, and the
+  current open non-draft PR number, branch, base SHA, and default branch;
+- Requires the current main SHA to match the PR base (strict policy);
+- Reads complete non-paginated CI history for that exact HEAD, **scoped
+  to this PR number**; other PRs sharing the same SHA do not cause false
+  `STALE`, but missing/ambiguous PR associations fail closed;
+- Rejects stale/out-of-order runs and earlier attempts belonging to this PR;
+- On completed runs, reads the attempt-specific four jobs and reuses
+  `verifyCompletedRun()` from `validate_ci_acceptance_gate.js` as the
+  **single source of truth** for completed-run/job acceptance;
+- Before a `SUCCESS` observation, re-reads the current PR/main,
+  completed run and same-PR CI history; a changed draft/HEAD/base,
+  canceled run or newer attempt cannot reuse an earlier positive read.
+  This narrows, but **does not eliminate**, the REST TOCTOU race.
+
+`SUCCESS`, `FAILURE`, `PENDING`, `STALE`, `BLOCKED`, and `IGNORED` are
+**internal observations, not GitHub commit statuses**. A current failure
+or missing/malformed API input cannot yield `SUCCESS`. `STALE` and
+`PENDING` are not successes even if the read-only diagnostic job ends
+without an error. API exceptions fail the job. Pagination beyond
+100 matching runs is fail-closed, not silently accepted.
+
+Host tests: `node tools/test_ci_final_run_observer.js`.
+These exercise successful runs, globally cancelled runs with green
+jobs, failed/timeout/pending runs, old retries, out-of-order webhook
+activity, wrong repo/PR/HEAD/base, missing/duplicate job IDs, short
+job pages, unrelated PRs at the same SHA, final-read PR/base/attempt
+races, and API errors without network calls. Running this test
+does not establish that GitHub delivered `workflow_run` events.
+
+**Not implemented / requires separate Product Owner approval:**
+`statuses: write`/`checks: write`, a trusted status publisher,
+initial pending status, safe state transitions under concurrency,
+the lost-webhook/reconciliation and atomic publisher transition policy,
+the `Conductor Final CI Acceptance` required context, ruleset changes,
+negative merge-veto demonstrations, and live cancellation/rerun.
+Even when B1 tests pass, automated merge enforcement remains BLOCKED.
+No Release/tag, hardware, UART, Zigbee, NVS or OTA device operations
+are authorized by this section.
+
+---
 ## 10. Build, Test & Execution Commands
 
 Execute all commands from the project root using relative paths:
