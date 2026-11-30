@@ -790,28 +790,42 @@ The gitignored workspace directories permitted by §19.1 (`.worktrees/`, `.super
 Scratch files that served a one-off debugging purpose must be deleted or moved to `logs/` **before the session's git commit**. Leaving debugging artifacts in `src/`, `test/`, or the project root is a policy violation.
 
 ### 19.4 Pre-Commit Cleanliness Gate
-Before every `git commit`, an AI agent MUST run and verify both checks pass:
-```powershell
-# 1. Confirm only expected files (not directories) exist directly in the project root.
-# Directories are governed by §19.1; unexpected files in the root are a policy violation.
-Get-ChildItem -Path "." -MaxDepth 1 | Where-Object { !$_.PSIsContainer } | Select-Object Name
+Before every `git commit`, an AI agent MUST run and verify both checks pass.
+Cross-check results against the canonical list in §19.1. Directories listed
+in §19.1 (including `.worktrees/`, `.superpowers/`, `.temporary/`, `.pio/`,
+`.git/`) are expected entries -- finding them is **not** a hygiene violation.
 
-# 2. Confirm no stray log/temp files exist outside logs/ and .pio/
-# Exclude gitignored workspace dirs (.worktrees/, .superpowers/) -- they may contain
-# legitimate worktree checkouts or methodology state; never auto-clean their contents.
-Get-ChildItem -Path "." -Recurse -Include "*.log","*.tmp","*.bak" |
-    Where-Object {
-        $_.FullName -notmatch "\\logs\\" -and
-        $_.FullName -notmatch "\\.pio\\" -and
-        $_.FullName -notmatch "\\.worktrees\\" -and
-        $_.FullName -notmatch "\\.superpowers\\"
+```powershell
+# 1. List all root-level entries (files and directories, including hidden).
+#    Cross-check each entry against the canonical list in §19.1.
+#    Any file or directory not listed there requires explicit user approval.
+Get-ChildItem -LiteralPath "." -Force |
+    Select-Object Name, PSIsContainer
+
+# 2. Scan for stray *.log, *.tmp, *.bak files in permitted subdirectories only.
+#    Excluded top-level dirs are skipped before traversal -- not post-filtered --
+#    so symlinks, junction points, or nested worktrees inside them are never
+#    traversed. Repo root is resolved to an absolute path to ensure exclusions
+#    match only direct children of this repository, not same-named subdirs elsewhere.
+$repoRoot       = (Resolve-Path ".").Path
+$excludedTop    = @(".git", ".pio", "logs", ".worktrees", ".superpowers")
+$strayExtensions = @(".log", ".tmp", ".bak")
+
+# Check root-level files directly
+Get-ChildItem -LiteralPath $repoRoot -Force |
+    Where-Object { -not $_.PSIsContainer -and $_.Extension -in $strayExtensions }
+
+# Traverse only non-excluded, non-symlink top-level subdirectories
+Get-ChildItem -LiteralPath $repoRoot -Force |
+    Where-Object { $_.PSIsContainer -and $_.Name -notin $excludedTop -and (-not $_.LinkType) } |
+    ForEach-Object {
+        Get-ChildItem -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue |
+            Where-Object { -not $_.PSIsContainer -and $_.Extension -in $strayExtensions }
     }
 ```
-Cross-check root-level directories against the canonical list in §19.1. Any directory not listed there
-requires explicit user approval before creation. Finding a §19.1-listed directory (including
-`.worktrees/` or `.superpowers/`) is not a hygiene violation. If either check reveals unexpected
-**files** in the root, the agent must clean them up before committing. A commit that introduces
-root-level clutter is a failed commit.
+If check 1 reveals an entry not in §19.1, or check 2 reveals stray files,
+report to the user and await instruction. **Never auto-delete any file.**
+A commit that introduces root-level clutter is a failed commit.
 
 ### 19.5 `tools/` Directory Hygiene
 Scripts placed in `tools/` must meet the following bar before being committed:
