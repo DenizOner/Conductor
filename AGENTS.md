@@ -612,6 +612,8 @@ All completion claims must be traceable to directly observed evidence.
   10. User work strictly preserved; `CODEBASE.md` and `AGENTS.md` fully synchronized.
   11. Final engineering report delivered with observed evidence, measured metrics, and any remaining blockers.
 
+**Independent Review Scope:** Internal task-scoped reviews do not replace the required independent PR review. A unified final review is permitted only when all applicable independence, scope, evidence, provenance, and acceptance requirements are satisfied.
+
 ---
 
 ## 16. Modular LED Notification System & Animation Governance
