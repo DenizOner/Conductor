@@ -583,6 +583,7 @@ Large source files must not grow indefinitely into multi-purpose monoliths. The 
   ```
   Ensure `.temporary/` is present in `.gitignore`.
 - **Promotion vs. Disposal:** Artifacts that prove reusable regression or operational value must be promoted to permanent locations (`test/`, `tools/`), cleaned, and documented. Purely disposable artifacts must be removed before declaring completion.
+- **Exceptions:** Isolated Git worktrees (`.worktrees/`) and development methodology workspace state (`.superpowers/`) are permitted at the project root solely for the purposes defined in §19.1. These directories are gitignored and are not subject to the `.temporary/` placement rule. They remain subject to all other data integrity, source protection, and safe cleanup obligations of this document.
 
 ### 15.7 Deferred Technical Debt Governance (`TODO.md`)
 - Incomplete work, workarounds, or stubs must never be silently buried in source code.
@@ -611,6 +612,8 @@ All completion claims must be traceable to directly observed evidence.
   9. Final complete diff reviewed (`git status`, `git diff`) — no unintended files, temporary artifacts, or lingering debt.
   10. User work strictly preserved; `CODEBASE.md` and `AGENTS.md` fully synchronized.
   11. Final engineering report delivered with observed evidence, measured metrics, and any remaining blockers.
+
+**Independent Review Scope:** Internal task-scoped reviews do not replace the required independent PR review (see §15.1). A unified final review — a single independent audit covering the full branch — is permitted only when all applicable independence, scope, evidence, provenance, and acceptance requirements are satisfied (see §15.3, §15.8, and DoD items 1–11 above).
 
 ---
 
@@ -743,7 +746,10 @@ Only the following entries are permitted at the project root. Any file or direct
 /
 ├── .github/            # CI/CD workflow definitions
 ├── .pio/               # PlatformIO build cache (gitignored)
+├── .superpowers/       # Git-ignored, temporary development plans and workflow state
+├── .temporary/         # Git-ignored, temporary artifacts directory (see §15.6)
 ├── .vscode/            # Editor settings (partially tracked)
+├── .worktrees/         # Git-ignored, isolated Git worktrees
 ├── dist/               # Release OTA artifacts (tracked)
 ├── include/            # Shared public headers (config.h)
 ├── lib/                # PlatformIO private libraries
@@ -766,6 +772,8 @@ Only the following entries are permitted at the project root. Any file or direct
 └── TODO.md             # ← tracked
 ```
 
+> **Note on `.git`:** In a normal `git checkout`, `.git` is a directory. In a linked worktree created with `git worktree add`, `.git` is a file pointing to the main worktree’s `.git` directory. Both forms are legitimate Git metadata — finding either at the project root is **never** a hygiene violation.
+
 **Non-negotiable rule:** No `.log`, `.tmp`, `.bak`, `.txt`, `.json`, `.py`, or any other ad-hoc file may be created directly in the project root. If a script needs to write output, it must target `logs/` or `tools/`.
 
 ### 19.2 Log File Policy
@@ -780,19 +788,56 @@ Temporary files generated during a work session (JSON dumps, intermediate output
 - **`tools/`** — only if the script is reusable and correctly documented
 - **Nowhere else**
 
+The gitignored workspace directories permitted by §19.1 (`.worktrees/`, `.superpowers/`) may only be used for their defined purposes: isolated Git worktrees and development methodology workflow state, respectively. They must not be used as general-purpose scratch directories, and their contents must not be treated as a substitute for `logs/` or `.temporary/`.
+
 Scratch files that served a one-off debugging purpose must be deleted or moved to `logs/` **before the session's git commit**. Leaving debugging artifacts in `src/`, `test/`, or the project root is a policy violation.
 
-### 19.4 Pre-Commit Cleanliness Gate
-Before every `git commit`, an AI agent MUST run and verify both checks pass:
-```powershell
-# 1. Confirm only expected entries exist in the project root
-Get-ChildItem -Path "." | Where-Object { !$_.PSIsContainer } | Select-Object Name
+`.temporary/` is also listed in §19.1 as a Git-ignored temporary artifacts directory. Its contents are governed exclusively by §15.6 and must not be repurposed for persistent project artifacts or general workspace state.
 
-# 2. Confirm no stray log/temp files exist outside logs/ and .pio/
-Get-ChildItem -Path "." -Recurse -Include "*.log","*.tmp","*.bak" |
-    Where-Object { $_.FullName -notmatch "\\logs\\" -and $_.FullName -notmatch "\\.pio\\" }
+### 19.4 Pre-Commit Cleanliness Gate
+Before every `git commit`, an AI agent MUST run and verify both checks pass.
+Cross-check results against the canonical list in §19.1. Entries listed
+in §19.1 (including `.worktrees/`, `.superpowers/`, `.temporary/`, `.pio/`,
+`.git/`) are expected -- finding them is **not** a hygiene violation.
+`.git` appears as a directory in a normal checkout and as a file in a linked
+worktree; both forms are legitimate and must never be reported as violations.
+
+```powershell
+# 1. List all root-level entries (files and directories, including hidden).
+#    Cross-check each entry against the canonical list in §19.1.
+#    Any file or directory not listed there requires explicit user approval.
+Get-ChildItem -LiteralPath "." -Force |
+    Select-Object Name, PSIsContainer
+
+# 2. Scan for stray *.log, *.tmp, *.bak files in permitted subdirectories only.
+#    Excluded top-level dirs are skipped before traversal -- not post-filtered --
+#    so symlinks, junction points, or nested worktrees inside them are never
+#    traversed. Repo root is resolved to an absolute path to ensure exclusions
+#    match only direct children of this repository, not same-named subdirs elsewhere.
+$repoRoot       = (Resolve-Path ".").Path
+$excludedTop    = @(".git", ".pio", "logs", ".worktrees", ".superpowers", ".temporary")
+$strayExtensions = @(".log", ".tmp", ".bak")
+
+# Check root-level files directly
+Get-ChildItem -LiteralPath $repoRoot -Force |
+    Where-Object { -not $_.PSIsContainer -and $_.Extension -in $strayExtensions }
+
+# Traverse only non-excluded, non-symlink top-level subdirectories
+Get-ChildItem -LiteralPath $repoRoot -Force |
+    Where-Object { $_.PSIsContainer -and $_.Name -notin $excludedTop -and (-not $_.LinkType) } |
+    ForEach-Object {
+        $dir = $_
+        try {
+            Get-ChildItem -LiteralPath $dir.FullName -Recurse -Force -ErrorAction Stop |
+                Where-Object { -not $_.PSIsContainer -and $_.Extension -in $strayExtensions }
+        } catch {
+            Write-Error "Traversal of '$($dir.Name)' failed: $_ -- check BLOCKED; report to user and await instruction before proceeding."
+        }
+    }
 ```
-If either check reveals unexpected files, the agent must clean them up before committing. A commit that introduces root-level clutter is a failed commit.
+If check 1 reveals an entry not in §19.1, or check 2 reveals stray files,
+report to the user and await instruction. **Never auto-delete any file.**
+A commit that introduces root-level clutter is a failed commit.
 
 ### 19.5 `tools/` Directory Hygiene
 Scripts placed in `tools/` must meet the following bar before being committed:

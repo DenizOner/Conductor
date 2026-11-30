@@ -33,6 +33,8 @@ local_settings.*
 
 # Scratch spaces and temporary working directories
 /.temporary/
+/.worktrees/
+/.superpowers/
 /logs/
 /scratch/
 scratch.*
